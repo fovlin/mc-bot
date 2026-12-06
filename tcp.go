@@ -127,6 +127,18 @@ func pingJava(ctx context.Context, addr string, timeout time.Duration) *serverSt
 		return st
 	}
 
+	payload := make([]byte, 0, 32+len(host))
+	payload = appendVarInt(payload, 0)  // packet id: handshake
+	payload = appendVarInt(payload, -1) // protocol version: -1 (status only)
+	payload = appendVarInt(payload, len(host))
+	payload = append(payload, host...)
+	payload = append(payload, byte(port>>8), byte(port))
+	payload = appendVarInt(payload, 1) // next state: status
+
+	packet := appendVarInt(nil, len(payload))
+	packet = append(packet, payload...)
+	packet = append(packet, 0x01, 0x00) // status request
+
 	start := time.Now()
 	dialer := net.Dialer{Timeout: timeout}
 	conn, err := dialer.DialContext(ctx, "tcp", resolved)
@@ -141,18 +153,6 @@ func pingJava(ctx context.Context, addr string, timeout time.Duration) *serverSt
 		return st
 	}
 
-	payload := make([]byte, 0, 32+len(host))
-	payload = appendVarInt(payload, 0)  // packet id: handshake
-	payload = appendVarInt(payload, -1) // protocol version: -1 (status only)
-	payload = appendVarInt(payload, len(host))
-	payload = append(payload, host...)
-	payload = append(payload, byte(port>>8), byte(port))
-	payload = appendVarInt(payload, 1) // next state: status
-
-	packet := appendVarInt(nil, len(payload))
-	packet = append(packet, payload...)
-	packet = append(packet, 0x01, 0x00) // status request
-
 	if _, err := conn.Write(packet); err != nil {
 		st.Err = fmt.Sprintf("write handshake: %v", err)
 		return st
@@ -163,6 +163,9 @@ func pingJava(ctx context.Context, addr string, timeout time.Duration) *serverSt
 		st.Err = fmt.Sprintf("read status length: %v", err)
 		return st
 	}
+
+	latency := time.Since(start)
+
 	if length <= 0 || length > maxStatusPacket {
 		st.Err = fmt.Sprintf("invalid status packet length: %d", length)
 		return st
@@ -203,7 +206,7 @@ func pingJava(ctx context.Context, addr string, timeout time.Duration) *serverSt
 	}
 
 	st.Online = true
-	st.Latency = time.Since(start)
+	st.Latency = latency
 	st.Version = strings.TrimSpace(status.Version.Name)
 	if st.Version == "" {
 		st.Version = "unknown"
